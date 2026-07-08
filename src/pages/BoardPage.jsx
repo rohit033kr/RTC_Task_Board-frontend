@@ -201,61 +201,54 @@ export default function BoardPage() {
   };
 
   const handleDragEnd = async (event) => {
-    const { active, over } = event;
-    console.log("DRAG END — active:", active?.id, "over:", over?.id ?? "NULL");
-    setActiveCard(null);
-    if (!over) { 
-      console.log("Bailing out: over is null");
-      return;
-    }
-    const overContainer = findContainerId(over.id);
-    if (!overContainer) {
-      console.log("Bailing out: overContainer not found for over.id:", over.id); // ← TEMP DEBUG
-      return;
+  const { active, over } = event;
+  setActiveCard(null);
+  if (!over) return;
 
-    }
+  const overContainer = findContainerId(over.id);
+  if (!overContainer) return;
 
-    let updatesToSend = null;
+  // Compute everything synchronously from the CURRENT `cards` state, rather
+  // than inside a setCards(prev => ...) updater -- React does not guarantee
+  // that updater function runs before the code immediately following it,
+  // so a variable assigned inside it can't be safely read right after.
+  const destCards = cards
+    .filter((c) => c.list === overContainer)
+    .sort((a, b) => a.order - b.order);
 
-    setCards((prevCards) => {
-      const destCards = prevCards
-        .filter((c) => c.list === overContainer)
-        .sort((a, b) => a.order - b.order);
+  const oldIndex = destCards.findIndex((c) => c._id === active.id);
+  const overIsCard = cards.some((c) => c._id === over.id);
+  const newIndex = overIsCard
+    ? destCards.findIndex((c) => c._id === over.id)
+    : destCards.length - 1;
 
-      const oldIndex = destCards.findIndex((c) => c._id === active.id);
-      const overIsCard = prevCards.some((c) => c._id === over.id);
-      const newIndex = overIsCard
-        ? destCards.findIndex((c) => c._id === over.id)
-        : destCards.length - 1;
+  const reordered =
+    oldIndex !== -1 && newIndex !== -1 ? arrayMove(destCards, oldIndex, newIndex) : destCards;
 
-      const reordered =
-        oldIndex !== -1 && newIndex !== -1 ? arrayMove(destCards, oldIndex, newIndex) : destCards;
+  const updatesToSend = reordered.map((c, index) => ({
+    _id: c._id,
+    list: overContainer,
+    order: index,
+  }));
 
-      updatesToSend = reordered.map((c, index) => ({
-        _id: c._id,
-        list: overContainer,
-        order: index,
-      }));
+  const otherCards = cards.filter((c) => c.list !== overContainer);
+  const nextCards = [
+    ...otherCards,
+    ...reordered.map((c, i) => ({ ...c, order: i, list: overContainer })),
+  ];
 
-      const otherCards = prevCards.filter((c) => c.list !== overContainer);
-      return [...otherCards, ...reordered.map((c, i) => ({ ...c, order: i, list: overContainer }))];
-    });
+  setCards(nextCards);
 
-    if (updatesToSend) {
-      console.log("Sending reorder request:", updatesToSend); 
-      try {
-        await api.put("/cards/reorder", { updates: updatesToSend, boardId });
-        // No need to setCards here -- the "cards_reordered" socket event
-        // will deliver the authoritative post-save state, including to us.
-      } catch (err) {
-        console.error("Reorder failed:", err);
-        setError(err.response?.data?.message || "Failed to save new order");
-        loadBoard(); // roll back to server truth on failure
-      }
-    }else {
-      console.log("updatesToSend was null/empty -- request never sent"); 
-    }
-  };
+  try {
+    await api.put("/cards/reorder", { updates: updatesToSend, boardId });
+    // No need to setCards here -- the "cards_reordered" socket event
+    // will deliver the authoritative post-save state, including to us.
+  } catch (err) {
+    console.error("Reorder failed:", err);
+    setError(err.response?.data?.message || "Failed to save new order");
+    loadBoard(); // roll back to server truth on failure
+  }
+};
 
   if (loading) return <div className="p-8 text-gray-500">Loading board...</div>;
 
